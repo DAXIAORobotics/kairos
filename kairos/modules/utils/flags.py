@@ -31,7 +31,19 @@ def detectplat_device_gpu_vendor():
     except:
         pass
 
+    if hasattr(torch, "xpu") and torch.xpu.is_available():
+        return "Intel"
+
     return "Unknown"
+
+
+def get_device_type():
+    """Torch device type: 'cuda' (NVIDIA, MetaX), 'xpu' (Intel), else 'cpu'."""
+    if torch.cuda.is_available():
+        return "cuda"
+    if hasattr(torch, "xpu") and torch.xpu.is_available():
+        return "xpu"
+    return "cpu"
 
 
 def get_cuda_sm():
@@ -43,6 +55,7 @@ def get_cuda_sm():
 
 
 FLAGS_KAIROS_PLAT_DEVICE = detectplat_device_gpu_vendor()
+FLAGS_KAIROS_DEVICE_TYPE = get_device_type()
 FLAGS_KAIROS_IS_METAX = False
 FLAGS_KAIROS_CUDA_SM = None
 print(f'current device: {FLAGS_KAIROS_PLAT_DEVICE}')

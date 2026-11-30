@@ -7,7 +7,7 @@ PIPELINES_API = Registry('model_pipeline')
 KAIROS_PROCESSOR = Registry('kairos_processor')
 DITS = Registry('dits')
 
-def build_model_pipeline(cfg):
+def build_model_pipeline(cfg, device=None):
     # Ensure registries are populated in a clean process.
     import kairos.modules.dits  # noqa: F401
     import kairos.pipelines  # noqa: F401
@@ -17,5 +17,7 @@ def build_model_pipeline(cfg):
         raise KeyError(f"unknown model pipeline type: {cfg['type']!r}")
     _cfg = copy.deepcopy(cfg)
     _cfg.pop('type')
-    return model_cls(config=_cfg)
+    if device is None:
+        return model_cls(config=_cfg)
+    return model_cls(config=_cfg, device=device)
 

@@ -11,7 +11,7 @@ import torch
 from mmengine import Config as MMConfig
 
 from kairos.apis.builder import DITS, KAIROS_PROCESSOR, PIPELINES_API
-from kairos.modules.utils import load_state_dict
+from kairos.modules.utils import load_state_dict, FLAGS_KAIROS_DEVICE_TYPE
 
 
 _VIDEO_CONDITIONS = ("t2v", "ti2v", "i2v", "null2v")
@@ -272,8 +272,10 @@ class KairosEmbodiedAPI(torch.nn.Module):
             )
         ),
         torch_dtype=torch.bfloat16,
-        device="cuda",
+        device=None,
     ):
+        if device is None:
+            device = FLAGS_KAIROS_DEVICE_TYPE
         if isinstance(torch_dtype, str):
             aliases = {
                 "bf16": "bfloat16",
