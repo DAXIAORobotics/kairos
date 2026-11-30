@@ -121,8 +121,10 @@ class KairosEmbodiedPipeline_DMD(BasePipeline):
         # ***********************************************************
         # load text_encoder
         print(f'loading text_encoder from {text_encoder_path} ...')
-        text_encoder = QwenVLTextEncoder(dtype=torch_dtype, device=device, from_pretrained=text_encoder_path)
-        torch.cuda.empty_cache()
+        # With offload, keep the encoder on CPU until first use; it moves itself to `device` when encoding.
+        text_encoder_device = "cpu" if vram_management_enabled else device
+        text_encoder = QwenVLTextEncoder(dtype=torch_dtype, device=text_encoder_device, from_pretrained=text_encoder_path)
+        torch.get_device_module(device).empty_cache()
         pipe.prompter = text_encoder
         print('loading text_encoder done .')
 
@@ -235,8 +237,9 @@ class KairosEmbodiedPipeline_DMD(BasePipeline):
         if seed != None:
             np.random.seed(seed)
             torch.manual_seed(seed)
-            torch.cuda.manual_seed(seed)
-            torch.cuda.manual_seed_all(seed)
+            device_module = torch.get_device_module(self.device)
+            device_module.manual_seed(seed)
+            device_module.manual_seed_all(seed)
 
         # Scheduler
         # 1) Compute latent temporal length.
@@ -335,7 +338,7 @@ class KairosEmbodiedPipeline_DMD(BasePipeline):
             inputs_shared, _, _ = self.unit_runner(unit, self, inputs_shared, inputs_posi, inputs_nega)
         # Decode
         gc.collect()
-        torch.cuda.empty_cache()
+        torch.get_device_module(self.device).empty_cache()
         self.load_models_to_device(['vae'])
         video = self.vae.decode(inputs_shared["latents"], device=self.device, tiled=tiled, tile_size=tile_size, tile_stride=tile_stride)
         video = self.vae_output_to_video(video)
@@ -458,7 +461,7 @@ class WanVideoUnit_PromptEmbedder(PipelineUnit):
             input_params={"input_image": "input_image"},
             input_params_posi={"prompt": "prompt", "positive": "positive", "drop_visual_token_in_vlm_probs": "drop_visual_token_in_vlm_probs"},
             input_params_nega={"prompt": "negative_prompt", "positive": "positive", "drop_visual_token_in_vlm_probs": "drop_visual_token_in_vlm_probs"},
-            onload_model_names=("text_encoder",)
+            onload_model_names=("prompter",)
         )
 
     def process(self, pipe, prompt, positive, input_image=None, drop_visual_token_in_vlm_probs=False) -> dict:

@@ -139,12 +139,13 @@ class KairosEmbodiedWAMPipeline(BasePipeline):
         assert len(text_encoder_config) > 0, "text_encoder_config is empty"
         # Load models
         text_encoder_type = text_encoder_config.pop('type')
+        text_encoder_device = "cpu" if vram_management_enabled else device
         if text_encoder_type == 'Qwen3_5_TextEncoder':
             from kairos.modules.text_encoders import Qwen3_5_TextEncoder
-            text_encoder = Qwen3_5_TextEncoder(dtype=torch_dtype, device=device, **text_encoder_config)
+            text_encoder = Qwen3_5_TextEncoder(dtype=torch_dtype, device=text_encoder_device, **text_encoder_config)
         elif text_encoder_type == 'QwenVLTextEncoder':
             from kairos.modules.text_encoders import QwenVLTextEncoder
-            text_encoder = QwenVLTextEncoder(dtype=torch_dtype, device=device, **text_encoder_config)
+            text_encoder = QwenVLTextEncoder(dtype=torch_dtype, device=text_encoder_device, **text_encoder_config)
         else:
             raise NotImplementedError("Not implemented for non-qwen text encoder")
         pipe.prompter = text_encoder
@@ -565,6 +566,7 @@ class KairosEmbodiedWAMPipeline(BasePipeline):
         progress_bar_cmd,
         solver_action=None,
     ):
+        self.load_models_to_device(self.in_iteration_models)
         latents_action = inputs_shared['noise_action']
 
         first_frame_latents = inputs_shared["first_frame_latents"]
@@ -630,7 +632,6 @@ class KairosEmbodiedWAMPipeline(BasePipeline):
         # *****************************************************
 
         # action Denoise
-        self.load_models_to_device(self.in_iteration_models)
         models = {name: getattr(self, name) for name in self.in_iteration_models}
 
         for progress_id, timestep_action in enumerate(progress_bar_cmd(self.scheduler_action.timesteps)):
@@ -972,7 +973,7 @@ class WanVideoUnit_PromptEmbedder(PipelineUnit):
             input_params={"input_image": "input_image"},
             input_params_posi={"prompt": "prompt", "positive": "positive"},
             input_params_nega={"prompt": "negative_prompt", "positive": "positive"},
-            onload_model_names=("text_encoder",)
+            onload_model_names=("prompter",)
         )
 
     def process(self, pipe, prompt, positive, input_image=None) -> dict:
@@ -1046,9 +1047,11 @@ def process_robot_state_to_context(pipe, robot_state, robot_state_mask, positive
     
     robot_state = robot_state * robot_state_mask
     state_token_mask = (robot_state_mask.sum(dim=-1) > 0)  
-    proprio_token = pipe.dit.action_dit.proprio_encoder(
-            robot_state.to(device=context.device, dtype=context.dtype)
-            ).to(dtype=context.dtype) 
+    proprio_encoder = pipe.dit.action_dit.proprio_encoder
+    encoder_parameter = next(proprio_encoder.parameters())
+    proprio_token = proprio_encoder(
+        robot_state.to(device=encoder_parameter.device, dtype=encoder_parameter.dtype)
+    ).to(device=context.device, dtype=context.dtype)
     context = torch.cat([context, proprio_token], dim=1)
     gen_mask = (robot_state_mask is not None) or (context_mask is not None)
     if gen_mask:

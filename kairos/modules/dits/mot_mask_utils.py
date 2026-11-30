@@ -23,7 +23,7 @@ from einops import rearrange
 from functools import lru_cache
 
 import torch
-from torch.nn.attention.flex_attention import create_block_mask
+from torch.nn.attention.flex_attention import create_block_mask, create_mask
 
 
 @torch.no_grad()
@@ -261,6 +261,7 @@ def build_mot_flex_attention_mask_dict(
     dilated_length = 4,
     flex_block_size = 128,
     restrict_history_query_to_history: bool = True,
+    attn_method='flex',
 ):
 
     attention_mask_d = dict()
@@ -280,7 +281,8 @@ def build_mot_flex_attention_mask_dict(
         for atten_mode in _atten_modes:
             key_name = f"{mask_type}@{atten_mode}"
             
-            flex_attn_mask = build_mot_flex_block_mask(
+            mask_builder = build_mot_flex_block_mask if attn_method == 'flex' else _build_mot_dense_mask
+            flex_attn_mask = mask_builder(
                 video_seq_len=video_seq_len,
                 action_seq_len=action_seq_len,
                 video_tokens_per_frame=video_tokens_per_frame,
@@ -299,6 +301,12 @@ def build_mot_flex_attention_mask_dict(
             attention_mask_d[key_name] = [flex_attn_mask, extra_attn_info]
 
     return attention_mask_d
+
+
+@torch.no_grad()
+def _build_mot_dense_mask(*, device, block_size, **kwargs):
+    mask_mod, q_len, kv_len = _build_region_mask_mod(**kwargs)
+    return create_mask(mask_mod, B=None, H=None, Q_LEN=q_len, KV_LEN=kv_len, device=str(device))
 
 
 # torch flex mot-mask || end
@@ -387,7 +395,7 @@ def build_mot_attention_mask_info_dict_wrapper(
     restrict_history_query_to_history: bool = True,
 ):
 
-    if attn_method == 'flex':
+    if attn_method in ('flex', 'sdpa'):
         attn_mask_d = build_mot_flex_attention_mask_dict(
             video_seq_len=video_seq_len,
             action_seq_len=action_seq_len,
@@ -401,6 +409,7 @@ def build_mot_attention_mask_info_dict_wrapper(
             dilated_length=dilated_length,
             flex_block_size=flex_block_size,
             restrict_history_query_to_history=restrict_history_query_to_history,
+            attn_method=attn_method,
         )
     elif attn_method == 'flash':
         attn_mask_d = build_mot_flash_attention_mask_info(

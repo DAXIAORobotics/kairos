@@ -7,12 +7,19 @@ from mmengine import Config
 import mmengine
 from mmengine.dist import init_dist, get_dist_info
 
+try:
+    import gptqmodel  # noqa: F401  # needed only for the AWQ text encoder
+except ImportError:
+    gptqmodel = None
 import torch.distributed as dist
 from kairos.apis.builder import build_model_pipeline
 from kairos.modules.utils.prompt_rewriter import PromptRewriter
 import torch
 from PIL import Image
-from kairos.modules.utils import save_video, save_image, parallel_state, FLAGS_KAIROS_PLAT_DEVICE
+from kairos.modules.utils import save_video, save_image, parallel_state, FLAGS_KAIROS_PLAT_DEVICE, FLAGS_KAIROS_DEVICE_TYPE
+
+DEVICE_TYPE = FLAGS_KAIROS_DEVICE_TYPE
+device_module = torch.get_device_module(DEVICE_TYPE)
 
 def parse_args():
     parser = argparse.ArgumentParser(description='TRAIN_MODEL_LOOP')
@@ -50,30 +57,38 @@ def print_gpu_memory(device_id=0):
     device_id = get_current_rank()
 
     # 安全检查：确保显卡ID有效
-    if device_id >= torch.cuda.device_count():
-        print(f"警告：rank {device_id} 对应的GPU ID超出可用范围（可用GPU数：{torch.cuda.device_count()}），默认使用GPU 0")
+    if device_id >= device_module.device_count():
+        print(f"警告：rank {device_id} 对应的GPU ID超出可用范围（可用GPU数：{device_module.device_count()}），默认使用GPU 0")
         device_id = 0
     # 切换到目标 GPU
-    torch.cuda.set_device(device_id)
+    device_module.set_device(device_id)
     
     # 1. PyTorch 实际使用的显存（核心）
-    used = torch.cuda.memory_allocated(device_id) / 1024**3  # 转 GB
+    used = device_module.memory_allocated(device_id) / 1024**3  # 转 GB
     # 2. PyTorch 缓存的显存（闲置未释放）
-    cached = torch.cuda.memory_reserved(device_id) / 1024**3
+    cached = device_module.memory_reserved(device_id) / 1024**3
+    peak = device_module.max_memory_allocated(device_id) / 1024**3
     # 3. GPU 总显存
-    total = torch.cuda.get_device_properties(device_id).total_memory / 1024**3
+    total = device_module.get_device_properties(device_id).total_memory / 1024**3
     
     print(f"GPU {device_id} 显存统计：")
     print(f"  实际使用：{used:.2f} GB")
     print(f"  缓存显存：{cached:.2f} GB")
+    print(f"  峰值使用：{peak:.2f} GB")
     print(f"  总显存：{total:.2f} GB")
     print(f"  实际使用率：{used/total*100:.2f}%")
 
 if __name__ == '__main__':
     local_rank = int(os.environ.get("LOCAL_RANK", "0"))
-    torch.cuda.set_device(local_rank)
+    device_module.set_device(local_rank)
 
-    init_dist(launcher='pytorch')
+    if DEVICE_TYPE == "cuda":
+        init_dist(launcher='pytorch')
+    else:
+        # MMEngine's init_dist is CUDA/NCCL-only. Single-process runs issue no
+        # device collectives; multi-XPU will need a working xccl (oneCCL) setup.
+        assert int(os.environ.get("WORLD_SIZE", "1")) == 1, "multi-device is only supported on CUDA"
+        dist.init_process_group(backend="gloo")
     rank, world_size = get_dist_info()
  
     print('RANK: {} || WORLD_SIZE: {}'.format(rank, world_size))
@@ -162,7 +177,7 @@ if __name__ == '__main__':
                 print(f"[init] cfg_parallel=OFF tp_size={tp_size}", flush=True)
 
     print('build pipeline ...')
-    pipeline = build_model_pipeline(cfg.pipeline)
+    pipeline = build_model_pipeline(cfg.pipeline, device=DEVICE_TYPE)
     pipeline.eval()
     print('build pipeline done')
 
@@ -206,13 +221,16 @@ if __name__ == '__main__':
 
     print(f'=====================infer====================')
 
+    device_module.synchronize()
     start_time = time.perf_counter()
     pipe_out = pipeline(**input_args_d)
+    device_module.synchronize()
 
     elapsed = time.perf_counter() - start_time
 
     print(f"infer time: {elapsed:.4f}s")
     print('infer done')
+    print_gpu_memory()
 
     # save video
     if rank == 0:

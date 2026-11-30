@@ -1,3 +1,5 @@
+import os
+import warnings
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -5,7 +7,16 @@ import math
 from typing import Tuple, Optional
 from einops import rearrange
 from transformers.activations import ACT2CLS
-from apex.normalization.fused_layer_norm import FusedRMSNorm
+try:
+    from apex.normalization.fused_layer_norm import FusedRMSNorm
+except ImportError:
+    # Same parameter name (`weight`), `eps` and formula as Apex.
+    FusedRMSNorm = nn.RMSNorm
+    if torch.cuda.is_available():
+        warnings.warn("KAIROS WARNING: CUDA is available but NVIDIA Apex is not importable; "
+                      "using torch.nn.RMSNorm instead of Apex FusedRMSNorm.")
+
+from kairos.modules.utils.sdpa_attention import sliding_window_sdpa
 
 FLASH_ATTN_2_AVAILABLE = False
 FLASH_ATTN_3_AVAILABLE = False
@@ -38,6 +49,9 @@ if FLAGS_KAIROS_CUDA_SM in SUPPORTED_ARCHS:
         SAGE_ATTN_AVAILABLE = True
     except ModuleNotFoundError:
         SAGE_ATTN_AVAILABLE = False
+if IS_CUDA and not (FLASH_ATTN_2_AVAILABLE or FLASH_ATTN_3_AVAILABLE or SAGE_ATTN_AVAILABLE):
+    warnings.warn("KAIROS WARNING: CUDA is available but neither FlashAttention nor SageAttention is "
+                  "usable; attention falls back to the slower PyTorch SDPA path.")
 try:
     from fla.layers import GatedDeltaNet
 except ModuleNotFoundError:
@@ -230,7 +244,8 @@ def flash_attention(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, num_heads
         x = sageattn(q, k, v)
         x = rearrange(x, "b n s d -> b s n d")
     else:
-        raise RuntimeError("do not use pytorch attention")
+        assert not return_attn_probs, "return_attn_probs requires FlashAttention"
+        x = sliding_window_sdpa(q, k, v, window_size=window_size)
     return x
 
 

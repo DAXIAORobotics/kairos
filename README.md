@@ -222,6 +222,36 @@ docker run --rm -it \
 pip install -r requirements.txt
 ```
 
+#### Intel XPU
+
+Intel XPU inference uses the SDPA attention fallback and the XPU build of
+PyTorch. Python 3.11 and PyTorch 2.14.1 are required by the bundled
+`flash-linear-attention` version: the Triton 3.8 XPU build still provides
+`tl.make_block_ptr`, which later Triton releases removed.
+
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-xpu.txt
+pip install --no-deps flash-linear-attention==0.4.0 fla-core==0.4.0
+python -m tools.xpu.smoke_test
+python -m tools.xpu.op_checks --wam-only
+```
+
+Run the normal examples with the video-only or XPU-specific configs:
+
+```bash
+bash examples/inference.sh \
+  examples/example_ti2v_480P_robot_1.json \
+  kairos/configs/kairos_4b_video_only_config.py
+```
+
+`kairos/configs/kairos_4b_config_xpu.py`,
+`kairos/configs/kairos_4b_config_DMD_xpu.py`, and the benchmark-specific
+`*_xpu.py` configs select the unquantized encoders and SDPA paths used by the
+validated 720P, DMD, RoboTwin, and LIBERO-Plus XPU setups. CUDA-only packages (`apex`, `flash-attn`,
+`SageAttention`, `autoawq`) are not required.
+
 ### 6.2 Download Kairos Models
 
 - Download with huggingface
