@@ -34,6 +34,8 @@ def _parse_gpu_ids(gpu_ids_str: str) -> List[str]:
 
 def _worker_main(gpu_id: str, cfg_path: str, in_q: Any, out_q: Any) -> None:
     os.environ['CUDA_VISIBLE_DEVICES'] = gpu_id
+    # Intel XPU (Level Zero) equivalent; ignored by CUDA.
+    os.environ['ZE_AFFINITY_MASK'] = gpu_id
     os.environ.setdefault('TOKENIZERS_PARALLELISM', 'false')
 
     _kairos_wam_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))

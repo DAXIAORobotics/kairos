@@ -1,5 +1,5 @@
 import os
-import random
+import socket
 import sys
 import threading
 from typing import Any, Dict, Optional, Tuple
@@ -14,6 +14,7 @@ if _KAIROS_WAM_ROOT not in sys.path:
     sys.path.insert(0, _KAIROS_WAM_ROOT)
 
 from kairos.apis.builder import build_model_pipeline
+from kairos.modules.utils import FLAGS_KAIROS_DEVICE_TYPE
 
 
 def _ensure_dist_init() -> None:
@@ -24,9 +25,16 @@ def _ensure_dist_init() -> None:
         os.environ['LOCAL_RANK'] = '0'
         os.environ['WORLD_SIZE'] = '1'
         os.environ['MASTER_ADDR'] = '127.0.0.1'
-        os.environ['MASTER_PORT'] = str(random.randint(20000, 65535))
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(('127.0.0.1', 0))
+            os.environ['MASTER_PORT'] = str(sock.getsockname()[1])
 
-    init_dist(launcher='pytorch')
+    if FLAGS_KAIROS_DEVICE_TYPE == 'cuda':
+        init_dist(launcher='pytorch')
+    else:
+        # MMEngine's init_dist is CUDA/NCCL-only; each worker is a single-process replica.
+        assert int(os.environ['WORLD_SIZE']) == 1, 'multi-process workers are only supported on CUDA'
+        torch.distributed.init_process_group(backend='gloo')
     rank, world_size = get_dist_info()
     print(f'[wam_service] dist initialized: rank={rank}, world_size={world_size}')
 
@@ -38,7 +46,7 @@ class WamInferEngine:
         self._lock = threading.Lock()
 
         _ensure_dist_init()
-        cfg = Config.fromfile(self.cfg_path)
+        cfg = Config.fromfile(self.cfg_path, lazy_import=False)
         self.pipeline = build_model_pipeline(cfg.pipeline)
         self.pipeline.eval()
         print(f'[wam_service] pipeline loaded from: {self.cfg_path}')
