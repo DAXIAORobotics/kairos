@@ -1012,10 +1012,13 @@ def ddp_or_bool(value: bool, device: torch.device) -> bool:
     """
     if not (torch.distributed.is_available() and torch.distributed.is_initialized()):
         return value
+    if torch.distributed.get_world_size() == 1:
+        return value
 
+    collective_device = "cpu" if torch.distributed.get_backend() == "gloo" else device
     t = torch.tensor(
         int(value),
-        device=device,
+        device=collective_device,
         dtype=torch.int32,
     )
     torch.distributed.all_reduce(t, op=torch.distributed.ReduceOp.MAX)
@@ -1207,7 +1210,7 @@ def model_fn_wan_video(
     # TeaCache
     if tea_cache is not None:
         tea_cache_update = tea_cache.check(dit, x, t_mod)
-        tea_cache_update = ddp_or_bool(tea_cache_update, torch.device("cuda", torch.distributed.get_rank()))
+        tea_cache_update = ddp_or_bool(tea_cache_update, x.device)
     else:
         tea_cache_update = False
 

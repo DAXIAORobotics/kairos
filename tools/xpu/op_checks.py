@@ -276,6 +276,30 @@ def test_gdn_layer():
         layer = layer.float()
 
 
+def test_ddp_or_bool_device():
+    from unittest.mock import patch
+    from kairos.pipelines.kairos_embodied_pipeline import ddp_or_bool
+
+    with (
+        patch('torch.distributed.is_initialized', return_value=True),
+        patch('torch.distributed.get_world_size', return_value=2),
+        patch('torch.distributed.get_backend', return_value='xccl'),
+        patch('torch.distributed.all_reduce') as all_reduce,
+    ):
+        assert ddp_or_bool(True, DEV) is True
+        assert all_reduce.call_args.args[0].device.type == 'xpu'
+    with (
+        patch('torch.distributed.is_initialized', return_value=True),
+        patch('torch.distributed.get_world_size', return_value=2),
+        patch('torch.distributed.get_backend', return_value='gloo'),
+        patch('torch.distributed.all_reduce') as all_reduce,
+    ):
+        assert ddp_or_bool(True, DEV) is True
+        assert all_reduce.call_args.args[0].device.type == 'cpu'
+    print('[OK] DDP boolean collective selects an XPU/xccl or CPU/gloo tensor')
+    results.append(True)
+
+
 if __name__ == "__main__":
     print(torch.__version__, torch.xpu.get_device_name(0))
     test_rmsnorm()
@@ -284,5 +308,6 @@ if __name__ == "__main__":
     test_gated_delta_kernels()
     test_short_conv_and_gated_norm()
     test_gdn_layer()
+    test_ddp_or_bool_device()
     test_sliding_window_production()
     print("ALL PASSED" if all(results) else f"FAILED: {results.count(False)} of {len(results)}")

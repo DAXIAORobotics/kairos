@@ -246,9 +246,10 @@ bash examples/inference.sh \
   kairos/configs/kairos_4b_video_only_config.py
 ```
 
-`kairos/configs/kairos_4b_config_DMD_xpu.py` and the benchmark-specific
+`kairos/configs/kairos_4b_config_xpu.py`,
+`kairos/configs/kairos_4b_config_DMD_xpu.py`, and the benchmark-specific
 `*_xpu.py` configs select the unquantized encoders and SDPA paths used by the
-validated XPU setup. CUDA-only packages (`apex`, `flash-attn`,
+validated 720P, DMD, RoboTwin, and LIBERO-Plus XPU setups. CUDA-only packages (`apex`, `flash-attn`,
 `SageAttention`, `autoawq`) are not required.
 
 ### 6.2 Download Kairos Models
