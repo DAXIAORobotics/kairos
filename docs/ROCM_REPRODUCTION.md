@@ -1,8 +1,13 @@
 # Running Kairos 3.2 WAM on AMD gfx1151 — an independent PyTorch/HIP reproduction
 
-The official repository ships inference code for Kairos 3.1, but the 3.2
-inference stack is not yet public (tracked in Issue #65). This document
-summarizes an independent, from-scratch PyTorch/HIP implementation that runs
+This implementation was built before the official 3.2 inference stack was
+public (the model card's `kairos-model` link 404s; tracked in Issue #65). On
+2026-12-12 the full official 3.2 code was located at
+**kairos-agi/kairos32** (https://github.com/kairos-agi/kairos32), and the
+independent implementation below was then verified **contract-by-contract
+against the official 3.2 source — all 13 checked contracts match**
+(`results/official_contract_comparison.md` in the linked repo). This document
+summarizes the independent, from-scratch PyTorch/HIP implementation that runs
 the official `Kairos3.2-WAM-14B-Generalist` checkpoint **end-to-end on an AMD
 Radeon 8060S (gfx1151, Strix Halo iGPU)**: Wan2.2 VAE → Qwen3.5-9B text
 encoder → joint video/action denoise loop → VAE decode.
@@ -23,20 +28,29 @@ https://github.com/bobwei192-star/kairos32-rocm-repro (Apache-2.0).
 
 ## Contract alignment
 
-No official 3.2 reference output exists, so semantic fidelity is established
-in two steps: (1) structural parity against the checkpoint — 1,965 tensors,
-zero missing/unexpected/shape mismatches; (2) inference-contract alignment
-against the official 3.1 code, line by line: the joint per-step loop (one
-video DiT forward with per-token timesteps + one joint action forward
-consuming the step's video K/V), `FlowMatchScheduler(shift=5, sigma_min=0,
-extra_one_step, exponential_shift, mu=1.609)` with the token/frame-dependent
-shift recomputation, the GatedDeltaNet call
+Semantic fidelity is established in three steps: (1) structural parity against
+the checkpoint — 1,965 tensors, zero missing/unexpected/shape mismatches;
+(2) inference-contract alignment against the official 3.1 code, line by line:
+the joint per-step loop (one video DiT forward with per-token timesteps + one
+joint action forward consuming the step's video K/V),
+`FlowMatchScheduler(shift=5, sigma_min=0, extra_one_step, exponential_shift,
+mu=1.609)` with the token/frame-dependent shift recomputation, the
+GatedDeltaNet call
 `chunk_gated_delta_rule(q, k, v, g, beta, use_qk_l2norm_in_kernel=True)`
 including the default `1/sqrt(256)` readout scale, the text-encoding contract
 (chat template → last hidden state → drop the first 97 template tokens), and
 CFG as the official non-merged branch (pure-video negative pass on pre-step
-latents, `nega + cfg*(posi-nega)`, action not guided). The full mapping table
-with upstream file:line references is in the linked repo's README.
+latents, `nega + cfg*(posi-nega)`, action not guided); (3) after the official
+3.2 code went public (kairos-agi/kairos32, commit `76533f0`), all 13 contracts
+were re-verified directly against the official 3.2 source — **all match**,
+including the scheduler params, joint loop/CFG/history re-pinning, GDN call
+and default scale, RoPE semantics, 97-token drop, `WanVideoVAE38` selection,
+Head input contract, unpatchify reshape, and the flex_attention route. The
+full mapping tables with official file:line references are in the linked repo
+(`results/official_contract_comparison.md`). Official 3.2 features not present
+in this implementation (FPS-RoPE action encoding, co-denoising, UAS-256 input
+mask, Simple-WAM) are checkpoint-metadata-gated and default-off for this
+Generalist checkpoint.
 
 The test suite (8 tests) covers: FLA Triton kernel vs a sequential
 python GDN reference (GPU, rtol/atol 1e-2), scheduler numerics hand-checked
@@ -103,9 +117,11 @@ steady-state number in the repo (`results/e2e_real_demo{,_warm}.json`).
 
 ## Known limitations
 
-- Semantic correctness is not proven against official outputs (none exist —
-  see Issue #65). The end-to-end visual check uses a synthetic gradient
-  video since no robot dataset is available locally.
+- Numerical semantic correctness is not yet proven against official outputs
+  (contract-level verification is complete; a run of the official
+  `KairosPolicy` next to this implementation is the planned next step). The
+  end-to-end visual check uses a synthetic gradient video since no robot
+  dataset is available locally.
 - ROCm/HIP stability note: on kernel 7.0.0-48-generic, large GTT
   reservations (~42 GB of 62 GB) during the 21.6 GB checkpoint load phase
   reproducibly wedge the GPU (`ring gfx timeout` → `Failed to evict queue
